@@ -1,0 +1,370 @@
+\documentclass[aspectratio=169,11pt]{beamer}
+
+\usetheme{Madrid}
+\usecolortheme{default}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}{}
+
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+
+\title[Few-Shot App Detection]{Few-Shot Application Detection\\with Autoencoder-Based Models}
+\author{TsungLin Chen}
+\date{\today}
+
+\begin{document}
+
+\begin{frame}
+  \titlepage
+\end{frame}
+
+\begin{frame}{Talk Roadmap: 15 Minutes}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \begin{enumerate}
+        \item Experiment outline
+        \item Dataset selection
+        \item Training architecture
+        \item Testing architecture
+        \item Flow-level results
+      \end{enumerate}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{enumerate}
+        \setcounter{enumi}{5}
+        \item Why an extension is needed
+        \item Profile-level method
+        \item New vs. original results
+        \item Why it improves
+        \item Conclusion
+      \end{enumerate}
+    \end{column}
+  \end{columns}
+
+  \vspace{0.8em}
+  \begin{block}{Presentation target}
+    One main point per slide; focus on the experiment design, result pattern, and why combining flows into profiles helps.
+  \end{block}
+\end{frame}
+
+\begin{frame}{1. Experiment Outline}
+  \begin{block}{Main question}
+    Which few-shot method works best for detecting a target application from TLS/flow data?
+  \end{block}
+
+  \begin{columns}[T]
+    \begin{column}{0.55\textwidth}
+      \begin{itemize}
+        \item Target apps: qBittorrent, Telegram, Slack, Spotify, Zoom.
+        \item Training-size settings: 10, 100, 300, 500, 1000, 2000.
+        \item General AE is trained from non-target apps.
+        \item Target support samples are used to tune the model.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.41\textwidth}
+      \begin{block}{Metrics}
+        \textbf{Recall}: avoid missing target flows.\\
+        \textbf{F1}: balances recall and precision.
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{2. Dataset Selection}
+  \begin{columns}[T]
+    \begin{column}{0.50\textwidth}
+      \begin{block}{General training data}
+        Up to 30 non-target application files are sampled to train the shared general autoencoder.
+      \end{block}
+      \begin{block}{Target apps}
+        Five applications are held out as detection targets: qBittorrent, Telegram, Slack, Spotify, and Zoom.
+      \end{block}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \begin{block}{Target-side split}
+        For each target app:
+        \begin{itemize}
+          \item 10 target samples: tuning / prototype
+          \item non-target background: choose threshold
+          \item 500 target + 500 non-target flows: test
+        \end{itemize}
+      \end{block}
+      \begin{block}{Few-shot point}
+        The strict case uses only \textbf{10 target samples} to tune the target app.
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{3. Autoencoder Idea}
+  \centering
+  \begin{tikzpicture}[
+    node distance=0.55cm,
+    box/.style={draw, rounded corners, minimum width=2.05cm, minimum height=0.85cm, align=center, fill=red!8, font=\small},
+    latent/.style={draw, rounded corners, minimum width=1.95cm, minimum height=0.85cm, align=center, fill=orange!18, font=\small},
+    arr/.style={-Latex, thick}
+  ]
+    \node[box] (input) {TLS / flow\\features};
+    \node[box, right=of input] (encoder) {Encoder};
+    \node[latent, right=of encoder] (latent) {Latent\\representation};
+    \node[box, right=of latent] (decoder) {Decoder};
+    \node[box, right=of decoder] (output) {Reconstructed\\features};
+    \draw[arr] (input) -- (encoder);
+    \draw[arr] (encoder) -- (latent);
+    \draw[arr] (latent) -- (decoder);
+    \draw[arr] (decoder) -- (output);
+  \end{tikzpicture}
+
+  \vspace{0.45em}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \begin{block}{Reconstruction methods}
+        A1/A2/A3/A3.5 use reconstruction error, or error improvement, as the target score.
+      \end{block}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{block}{Prototype method}
+        A4 compares encoder output with the target prototype in latent space.
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{3. Training Architecture: Reconstruction Methods}
+  \centering
+  \includegraphics[width=\textwidth,height=0.80\textheight,keepaspectratio]{figures/approach_training_overview_part1.png}
+\end{frame}
+
+\begin{frame}{3. Training Architecture: Enhanced and Prototype Methods}
+  \centering
+  \includegraphics[width=\textwidth,height=0.80\textheight,keepaspectratio]{figures/approach_training_overview_part2.png}
+\end{frame}
+
+\begin{frame}{4. Testing Architecture}
+  \begin{columns}[T]
+    \begin{column}{0.52\textwidth}
+      \begin{block}{Flow-level testing}
+        Each TLS flow is scored one by one.
+        \begin{itemize}
+          \item reconstruction methods: low MSE means target-like
+          \item prototype method: high latent similarity means target-like
+        \end{itemize}
+      \end{block}
+      \begin{block}{Thresholding}
+        Thresholds are chosen from \textbf{10 target support samples} and \textbf{25 non-target background samples}, then used on the held-out test set.
+      \end{block}
+    \end{column}
+    \begin{column}{0.44\textwidth}
+      \begin{table}
+        \small
+        \begin{tabular}{ll}
+          \toprule
+          Data & Role \\
+          \midrule
+          10 target samples & tune model \\
+          25 non-target samples & threshold \\
+          500 target flows & positive test \\
+          500 non-target flows & negative test \\
+          \bottomrule
+        \end{tabular}
+      \end{table}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{5. Original Flow-Level Results: F1}
+  \begin{columns}[T]
+    \begin{column}{0.64\textwidth}
+      \centering
+      \includegraphics[width=\textwidth,height=0.62\textheight,keepaspectratio]{figures/f1_by_train_size.png}
+    \end{column}
+    \begin{column}{0.33\textwidth}
+      \begin{block}{Best flow F1}
+        \small
+        \begin{tabular}{rc}
+          \toprule
+          Train & F1 \\
+          \midrule
+          10 & 68.16 \\
+          100 & 69.11 \\
+          300 & 69.28 \\
+          500 & 69.59 \\
+          1000 & 69.42 \\
+          2000 & 69.27 \\
+          \bottomrule
+        \end{tabular}
+      \end{block}
+      \begin{block}{Observation}
+        Flow-level F1 is limited by precision.
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{5. Original Flow-Level Results: Recall}
+  \centering
+  \includegraphics[width=\textwidth,height=0.70\textheight,keepaspectratio]{figures/recall_by_train_size.png}
+
+  \begin{block}{Main observation}
+    Recall is very high, so the main problem is low precision.
+  \end{block}
+\end{frame}
+
+\begin{frame}{6. Why the Original Methods Are Close}
+  \centering
+  \includegraphics[width=\textwidth,height=0.70\textheight,keepaspectratio]{figures/dataset_pca_overlap.png}
+
+  \begin{block}{Key reason}
+    One flow is not always reliable: many flows are close together, and some unusual groups also appear.
+  \end{block}
+\end{frame}
+
+\begin{frame}{6. Feature Similarity Between Applications}
+  \centering
+  \includegraphics[width=0.76\textwidth,height=0.66\textheight,keepaspectratio]{figures/app_feature_similarity_heatmap.png}
+
+  \begin{block}{Interpretation}
+    Average TLS/flow features are very similar across apps, so one-flow decisions create many false positives.
+  \end{block}
+\end{frame}
+
+\begin{frame}{7. Extension: Combine Flow Scores into Profiles}
+  \centering
+  \includegraphics[width=\textwidth,height=0.74\textheight,keepaspectratio]{figures/profile_aggregation_workflow.png}
+\end{frame}
+
+\begin{frame}{7. Profile Methods and Score Combining}
+  \begin{columns}[T]
+    \begin{column}{0.32\textwidth}
+      \begin{block}{A3 Profile}
+        Strict Approach3 tuning + raw reconstruction score + profile score.
+      \end{block}
+    \end{column}
+    \begin{column}{0.32\textwidth}
+      \begin{block}{A3.5 Profile}
+        Decoder reset + normalized MSE improvement + profile score.
+      \end{block}
+    \end{column}
+    \begin{column}{0.32\textwidth}
+      \begin{block}{A4 Profile}
+        Latent prototype similarity + profile score.
+      \end{block}
+    \end{column}
+  \end{columns}
+
+  \vspace{0.7em}
+  \begin{itemize}
+    \item Ways to combine flow scores: mean, median, max, q90, top20mean, blend.
+    \item The threshold is selected after flow scores are combined into profiles.
+    \item Final prediction is made per profile, not per single flow.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{8. Profile-Level Results: F1}
+  \begin{columns}[T]
+    \begin{column}{0.62\textwidth}
+      \centering
+      \includegraphics[width=\textwidth,height=0.60\textheight,keepaspectratio]{figures/profile_f1_by_train_size.png}
+    \end{column}
+    \begin{column}{0.35\textwidth}
+      \begin{block}{Best profile F1}
+        \small
+        \begin{tabular}{rc}
+          \toprule
+          Train & F1 \\
+          \midrule
+          10 & 92.69 \\
+          100 & 90.08 \\
+          300 & 89.53 \\
+          500 & 88.53 \\
+          1000 & 91.63 \\
+          2000 & 90.79 \\
+          \bottomrule
+        \end{tabular}
+      \end{block}
+      \begin{block}{Observation}
+        A3.5 Profile and A4 Profile reach high 80s to low 90s F1.
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{8. Profile-Level Results: Precision and Recall}
+  \centering
+  \includegraphics[width=\textwidth,height=0.70\textheight,keepaspectratio]{figures/profile_precision_recall_f1.png}
+
+  \begin{block}{Main observation}
+    Profile-level scoring improves precision while keeping recall high.
+  \end{block}
+\end{frame}
+
+\begin{frame}{8. Original vs. Profile-Level F1}
+  \centering
+  \includegraphics[width=\textwidth,height=0.70\textheight,keepaspectratio]{figures/flow_vs_profile_best_f1.png}
+
+  \begin{block}{Result}
+    Profile-level testing is clearly stronger than flow-level testing.
+  \end{block}
+\end{frame}
+
+\begin{frame}{9. Why Combining Flows Helps}
+  \begin{columns}[T]
+    \begin{column}{0.47\textwidth}
+      \begin{block}{Problem with one flow}
+        A single TLS flow gives only a small amount of information. Some non-target flows may look like the target app, so flow-level prediction creates many false positives.
+      \end{block}
+
+      \begin{block}{Profile idea}
+        A profile puts flows from the same captured sample together:
+        \[
+          \mathrm{profile\ score}
+          = \mathrm{aggregate}(s_1, s_2, \ldots, s_n)
+        \]
+      \end{block}
+    \end{column}
+    \begin{column}{0.47\textwidth}
+      \begin{block}{Why it is stronger}
+        \begin{itemize}
+          \item Random noisy flows are averaged with other flows.
+          \item Repeated target-like behavior becomes clearer.
+          \item Precision improves because fewer non-target profiles pass the threshold.
+        \end{itemize}
+      \end{block}
+
+      \begin{block}{Main effect}
+        The model no longer asks: ``Is this one flow target-like?''\\
+        It asks: ``Does this whole sample behave like the target app?''
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{9. Profile-Level F1 Gain}
+  \centering
+  \includegraphics[width=\textwidth,height=0.70\textheight,keepaspectratio]{figures/profile_f1_gain_over_flow.png}
+
+  \begin{block}{Result}
+        Combining several flows reduces random false positives and gives stronger app-level evidence.
+  \end{block}
+\end{frame}
+
+\begin{frame}{10. Conclusion}
+  \begin{enumerate}
+    \item The original flow-level experiment compares several few-shot tuning methods under the same data split and preprocessing.
+    \item Flow-level methods reach high recall, but F1 remains limited because many non-target flows look target-like.
+    \item Profile-level scoring changes the decision unit from one flow to one captured app sample.
+    \item The extension improves F1 a lot because repeated flow evidence is more reliable than a single TLS flow.
+  \end{enumerate}
+
+  \vspace{0.5em}
+  \begin{block}{Final message}
+    For real app detection, profile-level scoring is stronger than checking each flow alone.
+  \end{block}
+\end{frame}
+
+\end{document}

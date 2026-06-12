@@ -1,0 +1,7 @@
+Approach,Train_Size,Test_Acc_%,Test_Prec_%,Test_Rec_%,Test_F1_%
+Approach3_5_Profile,10,78.00%,76.07%,87.20%,80.79%
+Approach3_5_Profile,100,83.60%,79.75%,92.80%,85.44%
+Approach3_5_Profile,300,69.20%,67.63%,74.40%,70.32%
+Approach3_5_Profile,500,71.20%,68.55%,83.20%,74.78%
+Approach3_5_Profile,1000,78.40%,76.08%,88.80%,80.97%
+Approach3_5_Profile,2000,80.00%,77.06%,90.40%,82.63%

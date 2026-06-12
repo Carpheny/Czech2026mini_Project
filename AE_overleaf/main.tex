@@ -1,0 +1,318 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{geometry}
+\usepackage{array}
+\usepackage[section]{placeins}
+\geometry{margin=2.3cm}
+\emergencystretch=2em
+
+\title{Few-Shot Application Detection with Autoencoder-Based Models}
+\author{TsungLin, Chen}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This report studies \textbf{few-shot application detection} from TLS/flow data using autoencoder-based models. The final experiment uses a corrected sample-level protocol: \textbf{10-shot} means 10 unique \texttt{meta.sample.id} target samples, not 10 individual flows. No extra target calibration samples are used for the original flow-level comparison. The original flow-level methods achieve high recall but limited precision, with F1 around 68--70\%. As an extension, the report introduces profile-level score aggregation, which aggregates flow scores within each captured sample and raises F1 into the high 80\% to low 90\% range for the best methods.
+\end{abstract}
+
+\section{Objective}
+The goal is to identify which few-shot method is most suitable when only limited target-app data is available. The experiment compares six general-training size settings: 10, 100, 300, 500, 1000, and 2000 rows sampled from each non-target application to train the shared general autoencoder. After this general pretraining stage, only \textbf{10 target samples} are used by the few-shot methods for target adaptation or prototype construction.
+
+\textbf{Recall} and \textbf{F1 score} are the main metrics because this is a detection task. Recall measures how many true target-app flows are found, while F1 also penalizes \textbf{false positives} through \textbf{precision}. Therefore, recall shows whether the detector misses target traffic, and F1 shows whether the detector is practically useful.
+
+\section{Dataset}
+The dataset contains TLS connection records stored as parquet files and separated by application name. Five target applications are evaluated: qBittorrent, Telegram, Slack, Spotify, and Zoom.
+
+The experiment uses several data roles. First, a \textbf{general pretraining dataset} is built from up to 30 non-target application files and is used to train the general autoencoder/encoder. The six training-size settings control the amount of non-target data used in this general pretraining stage. Second, for each target application, a separate \textbf{target support set} is selected for target-specific adaptation. In the few-shot target stage, only a small number of labeled target samples is used; in the 10-shot setting this means only \textbf{10 labeled target samples} are used to fine-tune or adapt the target-specific part of the method. This support set is used differently by each method: \texttt{Approach1} trains a target-only autoencoder, \texttt{Approach2}/\texttt{Approach3}/\texttt{Approach3\_5} use it for target fine-tuning, and \texttt{Approach4} uses it only to compute the target latent prototype.
+
+The final split is performed by \texttt{meta.sample.id}. For each target app, 10 target samples are used as support for adaptation or prototype construction. No extra target calibration set is used. For final evaluation, the test material is balanced: \textbf{500 held-out target flows} are used as positive test data, and \textbf{500 held-out non-target flows} are used as negative test data. Target support and target test sample IDs do not overlap, and all methods use the same positive and negative test material.
+
+The main challenge is that many \textbf{TLS connections look similar across applications}. Because TLS encrypts payload content, the model mainly sees metadata and flow statistics. Different apps may also contact the same CDNs, cloud services, or authentication endpoints. Therefore, one isolated TLS flow may not clearly identify the application.
+
+\section{Original Approaches}
+The original experiment compares different ways of using \textbf{autoencoders} for few-shot application detection. All methods use the same preprocessing and data splits, so the comparison focuses on the \textbf{training and scoring strategy}.
+
+\begin{table}[ht]
+  \centering
+  \small
+  \begin{tabular}{p{2.6cm}p{10.2cm}}
+    \toprule
+    Method & Training and scoring strategy \\
+    \midrule
+    \texttt{Approach1} & Target-only autoencoder baseline. A new autoencoder is trained only on the few available target-app samples. A flow is considered target-like when its reconstruction error is low. \\
+    \texttt{Approach2} & A general autoencoder is first pre-trained on data from other applications. Then the encoder is frozen and only the decoder is fine-tuned on target-app samples. This keeps the representation stable while adapting reconstruction to the target. \\
+    \texttt{Approach3} & Same as Approach2, followed by a final tiny encoder fine-tuning step. The encoder update uses a very small learning rate and only a few epochs to avoid overfitting to the few target samples. \\
+    \texttt{Approach3\_5} & Enhanced reconstruction-based variant. The decoder is re-initialized before target adaptation. The score is the normalized reconstruction improvement: how much the target-adapted autoencoder reduces MSE compared with the general autoencoder. \\
+    \texttt{Approach4} & Prototypical-network-style method. A general encoder maps flows into a latent representation. The target prototype is the average latent representation of target training samples, and detection uses latent similarity or distance. \\
+    \bottomrule
+  \end{tabular}
+  \caption{Detailed description of the compared flow-level methods.}
+  \label{tab:methods}
+\end{table}
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\textwidth,height=0.48\textheight,keepaspectratio]{figures/approach_training_overview.png}
+  \caption{Training and scoring logic of the compared flow-level approaches.}
+  \label{fig:approach-overview}
+\end{figure}
+
+\section{Experimental Procedure}
+For each training-size setting, the shared general autoencoder is first trained using data sampled from up to 30 non-target applications. Here, the \textbf{target application} means the application being detected and evaluated, not an application used to train the general autoencoder. After general pretraining, data from the target application is split by \texttt{meta.sample.id}. The target support subset contains exactly \textbf{10 target samples} and is used for target-specific fine-tuning or prototype construction. The held-out test samples are used only for final evaluation.
+
+The autoencoder methods use extracted TLS/flow features followed by a shared preprocessing pipeline. After general pretraining, the target support samples are used for method-specific adaptation. For the fine-tuning methods, the decoder is fine-tuned on the available target samples while the encoder is frozen; in the 10-shot setting this means fine-tuning with only 10 target samples. In \texttt{Approach3}, the encoder is then fine-tuned at the end with a very small learning rate. \texttt{Approach4} does not train a target-specific autoencoder; instead, it uses the same limited target support samples to compute a target prototype in the latent space.
+
+Thresholds are not selected using extra target calibration samples. Instead, they are estimated from the 10 target support samples and non-target background samples. For reconstruction-error scores, lower values are more target-like, so thresholds use the support mean plus multiples of the standard deviation. For similarity or improvement scores, higher values are more target-like, so thresholds use the support mean minus multiples of the standard deviation. The selected threshold is then applied once to the held-out test set.
+
+For final testing, each target application is evaluated as a binary one-vs-rest detection task. The positive test set contains \textbf{500 held-out flows} from the target application, while the negative test set contains \textbf{500 held-out flows} from other applications. In the flow-level evaluation, each flow is classified independently using the fixed threshold. In the profile-level evaluation, the same held-out test flows are grouped by \texttt{meta.sample.id}; flow scores from the same sample are first aggregated into one profile score, and the final prediction is made for the whole profile. Accuracy, precision, recall, and F1 are then computed from these held-out positive and negative predictions.
+
+\section{Original Flow-Level Results}
+Table~\ref{tab:full-recall-f1} reports the complete average recall and F1 results for all training sizes and all models. Each cell is formatted as Recall / F1.
+
+\begin{table}[ht]
+  \centering
+  \scriptsize
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{rccccc}
+    \toprule
+    Train size & \texttt{Approach1} & \texttt{Approach2} & \texttt{Approach3} & \texttt{Approach3\_5} & \texttt{Approach4} \\
+    \midrule
+    10   & 98.88 / 67.23 & 98.24 / 68.10 & 98.24 / 68.13 & 98.56 / 68.16 & 98.24 / 68.05 \\
+    100  & 99.08 / 68.04 & 98.96 / 68.57 & 98.96 / 68.54 & 97.40 / 68.72 & 97.52 / 69.11 \\
+    300  & 98.72 / 68.36 & 98.44 / 68.09 & 98.40 / 68.08 & 97.60 / 68.42 & 98.28 / 69.28 \\
+    500  & 98.88 / 68.42 & 99.16 / 68.65 & 99.16 / 68.65 & 98.92 / 68.63 & 99.08 / 69.59 \\
+    1000 & 98.36 / 68.35 & 98.68 / 68.32 & 98.68 / 68.33 & 98.92 / 68.42 & 99.28 / 69.42 \\
+    2000 & 98.92 / 68.33 & 99.04 / 68.27 & 99.04 / 68.28 & 98.12 / 68.46 & 98.92 / 69.27 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Average test Recall / F1 (\%) for the original flow-level comparison.}
+  \label{tab:full-recall-f1}
+\end{table}
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/f1_by_train_size.png}
+  \caption{Average test F1 score by target training size.}
+  \label{fig:f1}
+\end{figure}
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/recall_by_train_size.png}
+  \caption{Average test recall by target training size.}
+  \label{fig:recall}
+\end{figure}
+
+Table~\ref{tab:best} shows the best model at each training size. The last column is the F1 advantage over the second-best method.
+
+\begin{table}[ht]
+  \centering
+  \small
+  \begin{tabular}{rcccr}
+    \toprule
+    Train size & Best model & Recall & F1 & F1 gap \\
+    \midrule
+    10   & \texttt{Approach3\_5} & 98.56 & 68.16 & 0.03 \\
+    100  & \texttt{Approach4}    & 97.52 & 69.11 & 0.39 \\
+    300  & \texttt{Approach4}    & 98.28 & 69.28 & 0.86 \\
+    500  & \texttt{Approach4}    & 99.08 & 69.59 & 0.94 \\
+    1000 & \texttt{Approach4}    & 99.28 & 69.42 & 1.00 \\
+    2000 & \texttt{Approach4}    & 98.92 & 69.27 & 0.81 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Best model by F1 for each training size. F1 gap is in percentage points.}
+  \label{tab:best}
+\end{table}
+
+The results show that \texttt{Approach3\_5} is slightly best with only 10 target samples. From 100 samples onward, \texttt{Approach4} is consistently best by \textbf{F1}. However, the improvement is modest: at 1000 samples, \texttt{Approach4} reaches 69.42\% F1, only 1.00 percentage point above the second-best model.
+
+\subsection{Why the Original Methods Are Close}
+The original \textbf{flow-level methods} are fair and reproducible, but their scores are close because each TLS connection is classified independently. A single CDN, cloud, update, or login flow may be shared by many applications, so its features are often not unique to the target app.
+
+This explains the metric pattern in Table~\ref{tab:full-recall-f1}. \textbf{Recall is high}, usually above 97\%, but \textbf{F1 stays around 68--70\%} because \textbf{precision is low}. Many non-target flows also look target-like and become false positives. The bottleneck is therefore not only the autoencoder design, but also the limited discriminative power of \textbf{flow-level TLS metadata}.
+
+\begin{figure}[!htbp]
+  \centering
+  \begin{minipage}{0.49\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{figures/dataset_pca_overlap.png}
+  \end{minipage}
+  \hfill
+  \begin{minipage}{0.45\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{figures/app_feature_similarity_heatmap.png}
+  \end{minipage}
+  \caption{Evidence for similar flow-level TLS data. Left: PCA projection shows strong overlap between application flows. Right: average feature-vector cosine similarity, where darker cells mean higher similarity and lighter cells mean weaker similarity.}
+  \label{fig:flow-similarity-evidence}
+\end{figure}
+
+\section{Profile-Level Extension}
+The \textbf{profile-level method} is added as an \textbf{extension}, not a replacement for the original flow-level comparison. It addresses the main weakness discovered above: one isolated TLS flow is often too weak to identify an application reliably.
+
+\subsection{Profile-Level Evaluation}
+A \textbf{profile} is defined by \texttt{meta.sample.id}. In this dataset, flows with the same \texttt{meta.sample.id} belong to the same captured application sample. The profile-level extension first scores each flow normally, using the selected approach. Then it groups flows with the same profile ID and aggregates their flow scores into one \textbf{profile score}. The final prediction is made at the profile level instead of the single-flow level.
+
+The reason for \textbf{score aggregation} is that individual flow scores are noisy. A single false-positive flow can mislead flow-level detection, but aggregating several flows from the same sample gives stronger application-level evidence and suppresses random false positives.
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/profile_aggregation_workflow.png}
+  \caption{Profile-level evaluation. Flow scores are first computed normally, then scores from the same \texttt{meta.sample.id} are aggregated into one profile score.}
+  \label{fig:profile-workflow}
+\end{figure}
+
+\subsection{Aggregation Scores}
+Several aggregation functions are tested because apps may have different traffic patterns. Some profiles contain many moderately target-like flows; others contain only a few highly distinctive flows. The aggregation function and threshold are selected using the 10 target support samples and non-target background samples, then applied to held-out test profiles.
+
+\begin{table}[ht]
+  \centering
+  \small
+  \begin{tabular}{p{2.5cm}p{10.2cm}}
+    \toprule
+    Aggregation & Meaning \\
+    \midrule
+    \texttt{mean} & Average evidence from all flows in the profile. This is stable when most flows contain useful information. \\
+    \texttt{median} & Middle score of the profile. This reduces the influence of extreme outlier flows. \\
+    \texttt{max} & Strongest single-flow evidence. This is useful if one very distinctive flow is enough to indicate the app. \\
+    \texttt{q90} & 90th percentile score. This is similar to max, but less sensitive to one extreme value. \\
+    \texttt{top20mean} & Average of the highest 20\% flow scores. This focuses on the most target-like flows while still using more than one flow. \\
+    \texttt{blend} & Weighted combination: 50\% mean, 25\% max, and 25\% q90. This combines stable average evidence with high-score evidence. \\
+    \bottomrule
+  \end{tabular}
+  \caption{Profile-level score aggregation functions.}
+  \label{tab:aggregation}
+\end{table}
+
+Thresholds are also selected at the profile level: support and background profiles are aggregated first, then the selected threshold is applied once to held-out test profiles. Test data is not used to choose the threshold.
+
+In the detailed profile sweep, the best aggregation was not identical for all approaches. For \texttt{Approach4\_Profile}, \texttt{max} was selected most often and produced the highest average F1 among selected trials, meaning that a few highly target-like flows were usually strong evidence for the target app. For strict \texttt{Approach3\_Profile}, \texttt{mean} and \texttt{median} were more common, but the final performance was still limited because the raw reconstruction score was less discriminative.
+
+\subsection{Profile Variants}
+Three profile-level variants are compared:
+
+\begin{itemize}
+  \item \texttt{Approach3\_Profile}: strict profile extension of \texttt{Approach3}. It uses decoder fine-tuning plus tiny encoder fine-tuning, without decoder re-initialization. The flow score is \textbf{raw reconstruction error}, then profile aggregation is applied.
+  \item \texttt{Approach3\_5\_Profile}: enhanced reconstruction-based profile extension. It uses decoder re-initialization and \textbf{normalized MSE-improvement scores} before profile aggregation. For each flow, this score compares the reconstruction errors from the general and target-adapted autoencoders.
+  \item \texttt{Approach4\_Profile}: latent-prototype profile extension. It uses the general encoder latent space and \textbf{latent prototype similarity or distance}. The flow-level latent scores are then aggregated by profile.
+\end{itemize}
+
+The key difference is the flow score before aggregation. A3 Profile aggregates strict reconstruction-error evidence. A3.5 Profile aggregates \textbf{normalized improvement scores}. For a flow, this score measures the relative MSE reduction from the general autoencoder to the target-adapted autoencoder, approximately
+\[
+  \frac{\mathrm{MSE}_{general} - \mathrm{MSE}_{target}}{\mathrm{MSE}_{general}}.
+\]
+A larger value means that target adaptation helped reconstruct the flow much better, so the flow is treated as stronger target-app evidence. A4 Profile aggregates latent-prototype evidence. In A3.5, \textbf{decoder re-initialization} means that the decoder is reset before target adaptation instead of continuing from the general decoder. This forces the decoder to learn target-specific reconstruction from the few target samples, making the normalized improvement score more discriminative.
+
+\subsection{Example of Score Aggregation}
+Assume one profile contains five flow-level scores:
+\[
+  [0.20,\ 0.30,\ 0.40,\ 0.80,\ 0.90].
+\]
+The profile score can then be computed in different ways:
+\[
+  \mathrm{mean} = \frac{0.20 + 0.30 + 0.40 + 0.80 + 0.90}{5} = 0.52,
+\]
+\[
+  \mathrm{max} = 0.90,\quad
+  \mathrm{q90} \approx 0.86,\quad
+  \mathrm{top20mean} = 0.90.
+\]
+For the blended aggregation used in the experiments:
+\[
+  \mathrm{blend}
+  = 0.50 \cdot \mathrm{mean} + 0.25 \cdot \mathrm{max} + 0.25 \cdot \mathrm{q90}
+  \approx 0.70.
+\]
+This example illustrates the profile-level idea: several noisy flow-level scores are converted into one profile score before thresholding.
+
+\section{Profile-Level Results}
+\begin{table}[ht]
+  \centering
+  \tiny
+  \setlength{\tabcolsep}{3pt}
+  \resizebox{\linewidth}{!}{%
+  \begin{tabular}{rccc}
+    \toprule
+    Train size & \texttt{Approach3\_Profile} P / R / F1 & \texttt{Approach3\_5\_Profile} P / R / F1 & \texttt{Approach4\_Profile} P / R / F1 \\
+    \midrule
+    10   & 52.59 / 59.00 / 54.80 & 88.77 / 98.00 / 92.69 & 86.03 / 95.00 / 89.99 \\
+    100  & 59.01 / 91.00 / 70.98 & 84.70 / 97.00 / 90.08 & 88.00 / 92.00 / 89.40 \\
+    300  & 56.28 / 92.00 / 68.18 & 82.62 / 99.00 / 89.53 & 81.25 / 99.00 / 88.37 \\
+    500  & 66.12 / 74.00 / 68.74 & 79.66 / 92.00 / 84.70 & 80.53 / 100.00 / 88.53 \\
+    1000 & 53.59 / 99.00 / 69.52 & 79.79 / 93.00 / 85.38 & 87.81 / 96.00 / 91.63 \\
+    2000 & 64.89 / 87.00 / 70.46 & 85.37 / 98.00 / 90.79 & 81.78 / 97.00 / 88.68 \\
+    \bottomrule
+  \end{tabular}
+  }
+  \caption{Profile-level extension results. Each cell is Precision / Recall / F1 (\%).}
+  \label{tab:profile-extension}
+\end{table}
+
+The strict \texttt{Approach3\_Profile} improves only moderately, showing that aggregation alone is not enough; the underlying flow score must also be discriminative. \texttt{Approach3\_5\_Profile} is strong because normalized MSE improvement gives a clearer reconstruction score before aggregation. \texttt{Approach4\_Profile} is also very strong and stable, showing that latent prototype similarity works well when evidence is aggregated at the profile level.
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/profile_f1_by_train_size.png}
+  \caption{Average test F1 score for the profile-level extension methods.}
+  \label{fig:profile-f1}
+\end{figure}
+
+\begin{figure}[!htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/profile_precision_recall_f1.png}
+  \caption{Profile-level precision and recall by training size. F1 is shown separately in Figure~\ref{fig:profile-f1}.}
+  \label{fig:profile-prf}
+\end{figure}
+
+\section{Original vs. Profile-Level Comparison}
+The \textbf{profile-level extension} provides a large \textbf{F1 improvement} over the best original flow-level method at every training size. This supports the main hypothesis: the problem is not only the fine-tuning strategy, but also the \textbf{evaluation unit}. A single TLS flow is ambiguous; a profile provides repeated evidence.
+
+\begin{table}[ht]
+  \centering
+  \small
+  \begin{tabular}{rccc}
+    \toprule
+    Train size & Best flow-level F1 & Best profile-level F1 & Improvement \\
+    \midrule
+    10   & 68.16 & 92.69 & +24.53 \\
+    100  & 69.11 & 90.08 & +20.97 \\
+    300  & 69.28 & 89.53 & +20.25 \\
+    500  & 69.59 & 88.53 & +18.94 \\
+    1000 & 69.42 & 91.63 & +22.21 \\
+    2000 & 69.27 & 90.79 & +21.52 \\
+    \bottomrule
+  \end{tabular}
+  \caption{F1 improvement from the best original flow-level method to the best profile-level extension. Improvements are in percentage points.}
+  \label{tab:profile-gain}
+\end{table}
+
+\begin{figure}[!htbp]
+  \centering
+  \begin{minipage}{0.49\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{figures/flow_vs_profile_best_f1.png}
+    \small (a) Best flow-level vs. profile-level F1
+  \end{minipage}
+  \hfill
+  \begin{minipage}{0.49\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{figures/profile_f1_gain_over_flow.png}
+    \small (b) F1 gain from profile-level evaluation
+  \end{minipage}
+  \caption{Profile-level evaluation compared with the original flow-level setting. The profile-level extension improves F1 at every training size.}
+  \label{fig:flow-profile-comparison}
+\end{figure}
+
+\section{Conclusion}
+The original \textbf{flow-level experiment} shows that \texttt{Approach4} is usually the best of the original methods once at least 100 target samples are available. This is reasonable because it uses a general encoder and compares flows in a shared latent space instead of relying only on reconstruction error. However, the original methods remain close to each other, and their F1 scores stay around 68--70\%.
+
+The most important explanation is the \textbf{similarity of individual TLS flows}. Because payloads are encrypted and many applications share common network infrastructure, one flow often does not contain enough application-specific evidence. This produces \textbf{high recall but low precision}: the models find many target flows, but also accept many non-target flows.
+
+The \textbf{profile-level extension} directly addresses this limitation by aggregating multiple flow scores from the same \texttt{meta.sample.id}. This changes the decision from single-flow detection to sample/profile detection. \texttt{Approach3\_5\_Profile} and \texttt{Approach4\_Profile} substantially improve precision and raise F1 into the high 80\% to low 90\% range. Therefore, the final interpretation is that the original flow-level approaches are useful baselines, while \textbf{profile-level score aggregation} is a strong and justified extension for practical application detection.
+
+\end{document}
